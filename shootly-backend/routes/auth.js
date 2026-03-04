@@ -1,0 +1,140 @@
+import express from "express";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
+import User from "../models/User.js";
+import authMiddleware from "../middleware/authMiddleware.js";
+import roleMiddleware from "../middleware/roleMiddleware.js";
+
+const router = express.Router();
+
+/* =========================
+   REGISTER
+========================= */
+router.post("/register", async (req, res) => {
+  const { name, email, password, role } = req.body;
+
+  try {
+    // Check if user exists
+    let user = await User.findOne({ email });
+    if (user) {
+      return res.status(400).json({ msg: "User already exists" });
+    }
+
+    // Create new user
+    user = new User({
+      name,
+      email,
+      password,
+      role
+    });
+
+    // Hash password
+    const salt = await bcrypt.genSalt(10);
+    user.password = await bcrypt.hash(password, salt);
+
+    await user.save();
+
+    // Create JWT
+    const payload = {
+      user: {
+        id: user.id,
+        role: user.role
+      }
+    };
+
+    jwt.sign(
+      payload,
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" },
+      (err, token) => {
+        if (err) throw err;
+
+        res.json({
+          token,
+          role: user.role
+        });
+      }
+    );
+
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send("Server error");
+  }
+});
+
+/* =========================
+   LOGIN
+========================= */
+router.post("/login", async (req, res) => {
+  const { email, password } = req.body;
+
+  try {
+    // Check user
+    const user = await User.findOne({ email });
+    if (!user) {
+      return res.status(400).json({ msg: "Invalid credentials" });
+    }
+
+    // Compare password
+    const isMatch = await bcrypt.compare(password, user.password);
+    if (!isMatch) {
+      return res.status(400).json({ msg: "Invalid credentials" });
+    }
+
+    // Create JWT
+    const payload = {
+      user: {
+        id: user.id,
+        role: user.role
+      }
+    };
+
+    jwt.sign(
+      payload,
+      process.env.JWT_SECRET,
+      { expiresIn: "7d" },
+      (err, token) => {
+        if (err) throw err;
+
+        res.json({
+          token,
+          role: user.role
+        });
+      }
+    );
+
+  } catch (err) {
+    console.error(err.message);
+    res.status(500).send("Server error");
+  }
+});
+
+/* =========================
+   PROTECTED ROUTE
+========================= */
+router.get(
+  "/profile",
+  authMiddleware,
+  async (req, res) => {
+    try {
+      const user = await User.findById(req.user.user.id).select("-password");
+      res.json(user);
+    } catch (err) {
+      res.status(500).json({ msg: "Server error" });
+    }
+  }
+);
+
+/* =========================
+   ROLE PROTECTED ROUTE
+========================= */
+router.get(
+  "/photographer-only",
+  authMiddleware,
+  roleMiddleware("photographer"),
+  (req, res) => {
+    res.json({ msg: "Photographer content accessed" });
+  }
+);
+
+export default router;
